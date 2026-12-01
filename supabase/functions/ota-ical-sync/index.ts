@@ -7,7 +7,7 @@
 //   - Boton "Sincronizar ahora": JWT de un administrador del hotel, valida la
 //     sesion con Supabase Auth y el rol con ota_ical_actor_es_admin.
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.111.0';
-import { bankCronAuthorized } from '../_shared/bank-email/cron-auth.ts';
+import { cronAutorizado } from '../_shared/ota-ical/cron-auth.ts';
 import { buildUserManagementCorsHeaders } from '../_shared/user-management-cors.ts';
 import { parsearIcal } from '../_shared/ota-ical/ical.ts';
 import { descargarIcal, ErrorDescarga } from '../_shared/ota-ical/descarga.ts';
@@ -80,7 +80,7 @@ Deno.serve(async (req) => {
 
   // Programado: todos los hoteles.
   if (req.headers.get('x-cron-secret')) {
-    if (!bankCronAuthorized(req)) return respuestaJson({ error: 'unauthorized' }, 401, cors);
+    if (!cronAutorizado(req)) return respuestaJson({ error: 'unauthorized' }, 401, cors);
     const limite = new Date(Date.now() - 8 * 60 * 1000).toISOString();
     const { data, error } = await admin
       .from('ota_ical_calendarios')
