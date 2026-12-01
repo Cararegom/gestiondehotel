@@ -109,3 +109,13 @@ verify_jwt = true
 
 [functions.process-energy-alerts]
 verify_jwt = false
+
+# Booking.com, Expedia y Airbnb leen este feed sin sesion; el acceso lo da el
+# token secreto de 64 caracteres de cada habitacion.
+[functions.ota-ical-feed]
+verify_jwt = false
+
+# pg_cron la llama con x-cron-secret; el boton "Sincronizar ahora" envia el JWT
+# del usuario, que la funcion valida con Supabase Auth y ota_ical_actor_es_admin.
+[functions.ota-ical-sync]
+verify_jwt = false

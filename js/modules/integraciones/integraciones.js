@@ -16,6 +16,8 @@ import {
   renderCatalogCards,
   renderRequestList
 } from './integrationCatalog.js';
+import { crearPanelOtaIcal } from './otaIcalPanel.js';
+import { supabaseProjectUrl } from '../../supabaseClient.js';
 
 let moduleListeners = [];
 let currentHotelId = null;
@@ -24,6 +26,7 @@ let supabaseInstance = null;
 let userObject = null;
 let currentContainer = null;
 let currentMountToken = 0;
+let otaIcalPanel = null;
 
 function addEvt(element, type, handler) {
   if (!element) return;
@@ -858,6 +861,8 @@ function renderModuleLayout({ showGmailPaymentCard = false } = {}) {
         <div id="calendar-main-feedback" role="alert" aria-live="assertive" style="display:none;" class="mt-4"></div>
       </section>
 
+      <div id="ota-ical-panel"></div>
+
       ${showGmailPaymentCard ? renderGmailPaymentCard() : ''}
 
       <section class="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
@@ -1128,7 +1133,20 @@ export async function mount(container, sbInstance, user) {
     window.history.replaceState({}, document.title, window.location.pathname + window.location.hash);
   }
 
+  const otaIcalContainer = container.querySelector('#ota-ical-panel');
+  if (otaIcalContainer && currentProfileHotelId) {
+    otaIcalPanel = crearPanelOtaIcal({
+      container: otaIcalContainer,
+      supabase: supabaseInstance,
+      hotelId: currentProfileHotelId,
+      baseUrl: supabaseProjectUrl
+    });
+  }
+
   const initialLoads = [
+    otaIcalPanel ? otaIcalPanel.iniciar().catch(() => {
+      console.warn('[Integraciones] No fue posible cargar la sincronizacion iCal.');
+    }) : Promise.resolve(),
     verificarEstadoCalendarios(calendarUiElements),
     loadAlegraConfig(alegraForm, alegraFeedback),
     loadIntegrationRequests()
@@ -1144,6 +1162,8 @@ export function unmount() {
   const gmailFeedback = currentContainer?.querySelector('#gmail-payment-feedback');
   if (gmailFeedback?.feedbackTimeout) window.clearTimeout(gmailFeedback.feedbackTimeout);
   cleanupListeners();
+  otaIcalPanel?.destruir();
+  otaIcalPanel = null;
   currentHotelId = null;
   currentProfileHotelId = null;
   supabaseInstance = null;
