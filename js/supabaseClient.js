@@ -20,6 +20,8 @@ export const activeBackend = globalThis.localStorage?.getItem('gestionhotel.back
   : 'production';
 const SUPABASE_URL = activeBackend === 'staging' ? STAGING_SUPABASE_URL : PRODUCTION_SUPABASE_URL;
 const SUPABASE_ANON_KEY = activeBackend === 'staging' ? STAGING_SUPABASE_ANON_KEY : PRODUCTION_SUPABASE_ANON_KEY;
+// URL publica del proyecto activo; la usan los enlaces iCal de las habitaciones.
+export const supabaseProjectUrl = SUPABASE_URL;
 
 if (activeBackend === 'staging' && globalThis.document) {
   globalThis.addEventListener('DOMContentLoaded', () => {
