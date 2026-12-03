@@ -8,6 +8,9 @@ import { buscarDescuentoParaAlquiler } from './descuentos-helper.js';
 import { crearEstanciaAtomica, extenderEstanciaReservaAtomica } from '../../services/reservationLifecycleService.js';
 import {
     formatInTimeZone,
+    addCalendarDays,
+    getDateKeyInTimeZone,
+    parseDateTimeInTimeZone,
     getNearestCheckoutDateInTimeZone,
     getRuntimeHotelTimeZone
 } from '../../services/hotelTimeZoneService.js';
@@ -55,7 +58,7 @@ function getExtensionReferenceDate(fechaFinActual) {
     return new Date();
 }
 
-function calcularNuevaFechaFinExtension({
+export function calcularNuevaFechaFinExtension({
     fechaFinActual,
     noches = 0,
     minutos = 0,
@@ -65,7 +68,10 @@ function calcularNuevaFechaFinExtension({
     const referencia = getExtensionReferenceDate(fechaFinActual);
 
     if (Number(noches) > 0) {
-        return getNearestCheckoutDateInTimeZone(referencia, checkoutStr, noches, timeZone);
+        // Una extensión agrega noches al día de salida existente, no al próximo checkout.
+        const dias = Math.trunc(Number(noches));
+        const fechaSalida = getDateKeyInTimeZone(referencia, timeZone);
+        return parseDateTimeInTimeZone(`${addCalendarDays(fechaSalida, dias)}T${checkoutStr || '12:00'}`, timeZone);
     }
 
     if (Number(minutos) > 0) {
