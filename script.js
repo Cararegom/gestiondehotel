@@ -13,8 +13,6 @@ if (refId) {
 // Importaciones y constantes globales
 import { supabase } from '/js/supabaseClient.js';
 
-// Debes poner aquí el rol_id real de "Administrador" en tu tabla "roles"
-const ADMIN_ROL_ID = '76b034c3-e70d-44a1-98ee-9c6eabde6f2b';
 const LANDING_TRACK_EVENT_ENDPOINT = 'https://iikpqpdoslyduecibaij.supabase.co/functions/v1/landing-track-event';
 
 // ===================================================================
@@ -161,8 +159,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- LÓGICA DE REGISTRO DE CUENTA NUEVA (CORREGIDA) ---
      const registroForm = document.getElementById('registroForm');
     if (registroForm) {
+        let registrationInFlight = false;
+        const retryAfterByEmail = new Map();
         registroForm.addEventListener('submit', async (event) => {
             event.preventDefault();
+            if (registrationInFlight) return;
             const alertElement = document.getElementById('registroFormAlert');
             
             // 1. OBTENER Y VALIDAR DATOS DEL FORMULARIO (VALIDACIÓN FRONT-END)
@@ -176,13 +177,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 showAlert(alertElement, 'Todos los campos con * son obligatorios.', 'warning');
                 return;
             }
+            if (hotelName.length > 160 || adminName.length > 160) {
+                showAlert(alertElement, 'El nombre del hotel y del administrador deben tener máximo 160 caracteres.', 'warning');
+                return;
+            }
+            const remaining = Math.ceil(((retryAfterByEmail.get(email) || 0) - Date.now()) / 1000);
+            if (remaining > 0) {
+                showAlert(alertElement, 'Revisa tu correo. Puedes volver a solicitar la confirmación en ' + remaining + ' segundos.', 'info');
+                return;
+            }
             if (!isValidEmail(email)) {
                 showAlert(alertElement, 'Por favor, introduce una dirección de correo válida.', 'warning');
                 return;
             }
             if (password.length < 8) {
                 showAlert(alertElement, 'La contrase\u00F1a debe tener al menos 8 caracteres.', 'warning');
-                return;
                 return;
             }
             if (password !== confirmPasswordValue) {
@@ -194,93 +203,76 @@ document.addEventListener('DOMContentLoaded', () => {
             // Si todas las validaciones pasan, mostramos un mensaje de "procesando"
             showAlert(alertElement, 'Creando tu cuenta, por favor espera...', 'info');
             const submitButton = registroForm.querySelector('button[type="submit"]');
+            registrationInFlight = true;
             submitButton.disabled = true;
             submitButton.innerHTML = 'Procesando...';
 
             try {
-                // 2. PROCESO DE REGISTRO CON SUPABASE (LÓGICA BACK-END)
-                const { data: authData, error: authError } = await supabase.auth.signUp({
-                    email: email,
-                    password: password,
-                    options: { data: { full_name: adminName } }
-                });
-
-                if (authError) throw authError;
-
-                const supabaseUserId = authData.user?.id;
-                const now = new Date();
-                const trialEnd = new Date();
-                trialEnd.setDate(now.getDate() + 30);
+                // Supabase provisions the new hotel, profile and role atomically in a private database trigger.
+                // Email confirmation is still required; do not write tenant tables without a session.
                 const idDeReferido = localStorage.getItem('referido_id');
-
-                const { data: hotelData, error: hotelError } = await supabase.from('hoteles').insert({ 
-                    nombre: hotelName, 
-                    correo: email, 
-                    plan: 'max', 
-                    estado_suscripcion: 'trial', 
-                    trial_inicio: now.toISOString(), 
-                    trial_fin: trialEnd.toISOString(), 
-                    suscripcion_fin: trialEnd.toISOString(), 
-                    creado_por: supabaseUserId, 
-                    referido_por: idDeReferido || null 
-                }).select('id').single();
-
-                if (hotelError) throw hotelError;
-                
-                if (idDeReferido) {
-                    const { error: referidoError } = await supabase.functions.invoke('registrar-pre-referido', {
-                        body: { ref: idDeReferido, nombre_hotel: hotelName }
-                    });
-                    if (referidoError) console.warn('No fue posible registrar el referido en este momento.');
+                const { data: authData, error: authError } = await supabase.auth.signUp({
+                    email,
+                    password,
+                    options: {
+                        data: {
+                            full_name: adminName,
+                            hotel_name: hotelName,
+                            hotel_signup_v1: true,
+                            referrer_id: idDeReferido || null
+                        }
+                    }
+                });
+                if (authError) throw authError;
+                if (!authData?.user) throw new Error('signup_missing_user');
+                // Supabase can deliberately return an obfuscated user for an existing address.
+                if (Array.isArray(authData.user.identities) && authData.user.identities.length === 0) {
+                    showAlert(alertElement, 'Si ya tienes una cuenta, revisa tu correo de confirmación o <a href="/login.html" class="font-bold underline">inicia sesión</a>.', 'info');
+                    return;
                 }
-                await supabase.from('usuarios').insert({ id: supabaseUserId, nombre: adminName, hotel_id: hotelData.id, correo: email, rol: 'admin' });
-                await supabase.from('usuarios_roles').insert({ usuario_id: supabaseUserId, rol_id: ADMIN_ROL_ID, hotel_id: hotelData.id });
-
+                
                 // 3. ÉXITO
                 localStorage.removeItem('referido_id');
                 registroForm.reset();
                 alertElement.classList.add('d-none');
                 
-                window.dataLayer = window.dataLayer || [];
-                window.dataLayer.push({ 'event': 'crear_cuenta' });
-                console.log("Evento 'crear_cuenta' enviado a dataLayer.");
-                trackLandingEvent('account_created_from_landing', {
-                    hotel_name: hotelName,
-                    email
-                });
+                try {
+                    window.dataLayer = window.dataLayer || [];
+                    window.dataLayer.push({ 'event': 'crear_cuenta' });
+                    trackLandingEvent('account_created_from_landing', { hotel_name: hotelName, email });
+                } catch {
+                    console.warn('No se pudo registrar el evento comercial.');
+                }
                 
                 registrationWasSuccessful = true;
                 if (registroModalInstance) registroModalInstance.hide();    
 
             } catch (error) {
-                // Mantenemos nuestro "chivato" para futuras revisiones
-                console.error('No fue posible completar el registro.');
-
-                let userMessage = "Ocurrió un error inesperado. Por favor, revisa tus datos o inténtalo de nuevo más tarde.";
-
-                // --- INICIO DE LA LÓGICA CORREGIDA ---
-
-                // 1. Buscamos PRIMERO el error de la base de datos que descubrimos.
-                if (error.message && error.message.includes('hoteles_correo_key')) {
-                    userMessage = 'Ese correo ya está siendo usado como contacto principal de otro hotel. <a href="/login.html" class="font-bold underline hover:text-blue-700">¿Deseas iniciar sesión?</a>';
-                
-                // 2. Mantenemos la revisión del error de autenticación por si acaso.
-                } else if (error.message && error.message.toLowerCase().includes('user already registered')) {
-                    userMessage = 'Este correo ya está registrado en la plataforma. <a href="/login.html" class="font-bold underline hover:text-blue-700">¿Deseas iniciar sesión?</a>';
-
-                // 3. Mantenemos los otros errores que ya manejábamos.
-                } else if (error.message.includes('duplicate key value') && error.message.includes('hoteles_nombre_key')) {
-                    userMessage = "El nombre de este hotel ya ha sido registrado. Por favor, elige otro.";
-                } else if (error.message.includes('Password should be at least 6 characters')) {
-                    userMessage = "La contrase\u00F1a es demasiado corta. Debe tener al menos 8 caracteres.";
+                // Log only diagnostic codes, never credentials or personal data.
+                console.error('No fue posible completar el registro.', error?.code || error?.status || 'unknown');
+                const message = String(error?.message || '').toLowerCase();
+                const code = error?.code;
+                let userMessage = 'No pudimos completar el registro. Inténtalo de nuevo más tarde o contacta a soporte.';
+                let alertType = 'danger';
+                if (error?.status === 429 || code === 'over_email_send_rate_limit' || code === 'over_request_rate_limit') {
+                    const match = message.match(/(\d+)\s*seconds?/);
+                    const seconds = match ? Math.max(1, Number(match[1])) : 60;
+                    retryAfterByEmail.set(email, Date.now() + seconds * 1000);
+                    userMessage = 'Por seguridad debes esperar ' + seconds + ' segundos antes de volver a intentarlo. Si ya solicitaste el registro, revisa tu correo y la carpeta de correo no deseado.';
+                    alertType = 'info';
+                } else if (code === 'user_already_exists' || message.includes('user already registered')) {
+                    userMessage = 'Si ya tienes una cuenta, confirma tu correo o <a href="/login.html" class="font-bold underline">inicia sesión</a>.';
+                    alertType = 'info';
+                } else if (code === 'weak_password' || message.includes('password should be at least')) {
+                    userMessage = 'Usa una contraseña segura de al menos 8 caracteres.';
+                } else if (message.includes('database error saving new user') || code === 'unexpected_failure') {
+                    userMessage = 'No se pudo crear la cuenta. Si ya solicitaste el registro, revisa tu correo. Si el problema continúa, contacta a soporte.';
                 }
-                
-                // --- FIN DE LA LÓGICA CORREGIDA ---
-                
-                showAlert(alertElement, userMessage, 'danger');
+                showAlert(alertElement, userMessage, alertType);
 
             } finally {
                 // Reactivamos el botón sin importar si hubo éxito o error
+                registrationInFlight = false;
                 submitButton.disabled = false;
                 submitButton.innerHTML = '¡Crear mi Cuenta y Empezar Prueba GRATIS!';
             }
